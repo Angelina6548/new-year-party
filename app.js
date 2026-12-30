@@ -1,15 +1,19 @@
 import {Game,AVATARS,POINTS} from './engine.js';
+import {randomHex,startRelayHost,connectRelayPlayer} from './relay.js?v=3';
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const params=new URLSearchParams(location.search);
 const local=params.has('local');
 const roomParam=(params.get('room')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
 const base=()=>location.origin+location.pathname;
-const urlFor=code=>base()+'?room='+encodeURIComponent(code)+(local?'&local=1':'');
+let roomSecret=new URLSearchParams(location.hash.slice(1)).get('k')||'';
+if(!/^[a-f0-9]{32}$/i.test(roomSecret))roomSecret='';
+const urlFor=code=>base()+'?room='+encodeURIComponent(code)+(local?'&local=1':'')+(roomSecret&&code===room?'#k='+roomSecret:'');
 const peerName=code=>'snowparty-2027-'+code.toLowerCase();
 const genCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');
 const newId=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 let role='home', game=null, room='', view=null, peer=null, playerConn=null, connected=false, connecting=false, profile=null, selectedAvatar=0, selectedLimit=30, peers=new Map(), localBus=null, offset=0, draft='', draftKey='', statusText='', serverUp=false, strokeColor='#102338',strokeWidth=5, ownCanvas=null, currentPointer=null, reconnectTimer=0, lastStrokeTime=0;
+let connectionEpoch=0,relayAbort=null,relayHostStop=null,relayReady=false,attemptTimer=0,joinTimer=0;
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').classList.remove('show'),3500)}
 function brand(){return '<div class="brand"><span class="brand-icon">❄</span><span>СНЕЖНЫЙ<br><b>ПЕРЕПОЛОХ</b></span></div>'}
 function avatar(p){return AVATARS[p?.avatar]?.[0]||'❄️'}
@@ -44,32 +48,52 @@ function joinForm(message=''){
  $('#name').onkeydown=e=>{if(e.key==='Enter')$('#enter').click()};
 }
 function showConnecting(){app.className='player';app.innerHTML=header()+`<section class="card center"><div class="spinner">❄</div><h2>Подключаемся к комнате</h2><p class="muted">Код: ${esc(room)}. Не закрывай страницу.</p><button class="secondary" id="cancel">Назад</button></section>`;$('#cancel').onclick=()=>{connecting=false;connected=false;teardownPlayer();joinForm()}}
-function teardownPlayer(){clearTimeout(reconnectTimer);try{playerConn?.close?.();peer?.destroy?.();localBus?.close?.()}catch{}playerConn=null;peer=null;localBus=null;}
+function teardownPlayer(){
+ connectionEpoch++;clearTimeout(reconnectTimer);clearTimeout(attemptTimer);clearInterval(joinTimer);
+ const prev=playerConn,oldPeer=peer,oldBus=localBus,oldAbort=relayAbort;
+ playerConn=null;peer=null;localBus=null;relayAbort=null;
+ try{prev?.close?.()}catch{}try{oldAbort?.abort()}catch{}try{oldPeer?.destroy?.()}catch{}try{oldBus?.close?.()}catch{}
+}
 function connectPlayer(){
- if(connecting)return;connecting=true;connected=false;teardownPlayer();showConnecting();
- let timeout=setTimeout(()=>{if(!connected&&connecting){connecting=false;teardownPlayer();joinForm('Комната не отвечает. Проверь код и интернет, затем попробуй ещё раз.')}},15000);
- let receive=msg=>{if(!msg||typeof msg!=='object')return;
-  if(msg.type==='error'){clearTimeout(timeout);connected=false;connecting=false;teardownPlayer();joinForm(msg.message);return}
-  if(msg.type==='state'){clearTimeout(timeout);connected=true;connecting=false;offset=(msg.serverNow||Date.now())-Date.now();view=msg.state;renderPlayer();return}
+ if(connecting)return;teardownPlayer();connecting=true;connected=false;showConnecting();
+ const epoch=connectionEpoch,valid=()=>epoch===connectionEpoch;let directStarted=false,relayActive=false;
+ const fail=message=>{if(!valid()||connected)return;connecting=false;teardownPlayer();joinForm(message)};
+ const onLost=()=>{if(!valid()||!connected)return;connected=false;connecting=false;statusText='Связь потеряна. Переподключение…';renderPlayer();reconnectTimer=setTimeout(connectPlayer,1500)};
+ const receive=msg=>{if(!valid()||!msg||typeof msg!=='object')return;
+  if(msg.type==='error'){connected=false;connecting=false;teardownPlayer();joinForm(msg.message);return}
+  if(msg.type==='state'){clearTimeout(attemptTimer);clearInterval(joinTimer);connected=true;connecting=false;offset=(msg.serverNow||Date.now())-Date.now();view=msg.state;renderPlayer();return}
   if(msg.type==='stroke'&&view?.phase==='round'&&view.round?.kind==='draw'){if(msg.seg.type==='clear')view.round.strokes=[];else view.round.strokes.push(msg.seg);paintSegment(ownCanvas,msg.seg);}
  };
- if(local){localBus=new BroadcastChannel('snow-demo-'+room);localBus.onmessage=e=>{if(e.data.to===profile.id)receive(e.data.msg)};playerConn={send:msg=>localBus.postMessage({from:profile.id,msg})};playerConn.send({type:'join',profile});return}
- if(!window.Peer){clearTimeout(timeout);connecting=false;joinForm('Не удалось загрузить модуль подключения.');return}
- peer=new Peer(undefined,{debug:0});
- peer.on('open',()=>{playerConn=peer.connect(peerName(room),{reliable:true,serialization:'json'});playerConn.on('open',()=>playerConn.send({type:'join',profile}));playerConn.on('data',receive);playerConn.on('close',()=>{if(connected){connected=false;connecting=false;statusText='Связь потеряна. Переподключение…';renderPlayer();reconnectTimer=setTimeout(connectPlayer,1500)}});playerConn.on('error',()=>{if(!connected&&connecting){clearTimeout(timeout);connecting=false;joinForm('Подключение не установлено. Попробуй снова.')}})});
- peer.on('error',()=>{if(connecting){clearTimeout(timeout);connecting=false;teardownPlayer();joinForm('Не удалось подключиться. Проверь, что комната открыта и есть интернет.')}})
+ const sendJoin=()=>{if(valid()&&!connected)try{playerConn?.send({type:'join',profile})}catch{}};
+ function direct(){
+  if(!valid()||directStarted||connected)return;directStarted=true;relayActive=false;clearInterval(joinTimer);
+  const old=playerConn;playerConn=null;try{old?.close?.()}catch{}try{relayAbort?.abort()}catch{}relayAbort=null;
+  if(!window.Peer){fail('Не удалось загрузить модуль прямого подключения. Обнови страницу.');return}
+  try{peer=new Peer('sp-'+randomHex(12),{debug:0})}catch{fail('Этот браузер не поддерживает прямое соединение. Открой новую ссылку комнаты в Safari или Chrome.');return}
+  const thisPeer=peer;thisPeer.on('open',()=>{if(!valid())return;const conn=thisPeer.connect(peerName(room),{reliable:true,serialization:'json'});playerConn=conn;conn.on('open',()=>{sendJoin();clearInterval(joinTimer);joinTimer=setInterval(sendJoin,1600)});conn.on('data',receive);conn.on('close',()=>{if(connected)onLost()});conn.on('error',()=>{if(!connected)fail('Прямое соединение не установлено. Проверь интернет, VPN и открой НОВЫЙ QR-код комнаты.')})});
+  thisPeer.on('error',e=>{if(!valid())return;if(connected)return;const type=e?.type||'';fail(type==='peer-unavailable'?'Комната не найдена. Убедись, что большой экран открыт, и отсканируй новый QR-код.':'Соединение не установлено. Проверь интернет и VPN. Попробуй отсканировать новый QR-код ('+type+').')});
+ }
+ attemptTimer=setTimeout(()=>fail('Комната не отвечает. Оставь ноутбук с комнатой открытым, обнови сайт и отсканируй новый QR-код.'),26000);
+ if(local){localBus=new BroadcastChannel('snow-demo-'+room);localBus.onmessage=e=>{if(e.data.to===profile.id)receive(e.data.msg)};playerConn={send:msg=>localBus.postMessage({from:profile.id,msg})};sendJoin();joinTimer=setInterval(sendJoin,1600);return}
+ if(roomSecret){
+  relayAbort=new AbortController();const signal=relayAbort.signal;
+  connectRelayPlayer(roomSecret,{signal,onData:receive,onClose:()=>{if(!valid()||!relayActive)return;if(connected)onLost();else direct()}}).then(conn=>{
+   if(!valid()||directStarted){conn.close();return}relayActive=true;playerConn=conn;sendJoin();joinTimer=setInterval(sendJoin,1600);
+   setTimeout(()=>{if(valid()&&relayActive&&!connected)direct()},6500)
+  }).catch(()=>{if(valid())direct()});
+ }else direct();
 }
 function send(msg){if(!connected||!playerConn){toast('Нет связи с комнатой');return}try{playerConn.send(msg)}catch{toast('Не удалось отправить. Попробуй ещё раз.')}}
 async function createRoom(){
- role='screen';room=genCode();app.className='screen';app.innerHTML=header()+'<section class="card center"><div class="spinner">❄</div><h2>Создаём комнату…</h2><p class="muted">Подключение к игровой сети</p></section>';
+ role='screen';room=genCode();roomSecret=local?'':randomHex(16);serverUp=false;relayReady=false;peers.clear();app.className='screen';app.innerHTML=header()+'<section class="card center"><div class="spinner">❄</div><h2>Создаём комнату…</h2><p class="muted">Подключение к игровой сети</p></section>';
  const {CATEGORIES}=await import('./questions.js');
  game=new Game(CATEGORIES,{code:room,limit:selectedLimit,onChange:()=>broadcast()});
  function register(transport){let boundId=null;transport.onData(msg=>{
   if(!msg||typeof msg!=='object')return;
   if(msg.type==='join'){
-   if(boundId)return;const p=msg.profile;if(!p||typeof p.id!=='string')return;
+   if(boundId){if(msg.profile?.id===boundId&&peers.get(boundId)===transport)transport.send({type:'state',state:game.view(boundId),serverNow:Date.now()});return;}const p=msg.profile;if(!p||typeof p.id!=='string')return;
    const err=game.join(p);if(err){transport.send({type:'error',message:err});return}
-   boundId=p.id;peers.set(boundId,transport);broadcast();return;
+   boundId=p.id;const old=peers.get(boundId);peers.set(boundId,transport);if(old&&old!==transport)try{old.close?.()}catch{}broadcast();return;
   }
   if(!boundId||peers.get(boundId)!==transport)return;
   if(msg.type==='ready')game.ready(boundId);
@@ -83,15 +107,24 @@ async function createRoom(){
  transport.onClose(()=>{if(boundId&&peers.get(boundId)===transport){peers.delete(boundId);game.disconnect(boundId)}});
  }
  if(local){localBus=new BroadcastChannel('snow-demo-'+room);let transports=new Map();localBus.onmessage=e=>{const {from,msg}=e.data;if(!from||!msg)return;let t=transports.get(from);if(!t){let onData;let close; t={send:m=>localBus.postMessage({to:from,msg:m}),onData:f=>onData=f,onClose:f=>close=f,dispatch:m=>onData?.(m),close:()=>close?.()};transports.set(from,t);register(t)}if(msg.type==='leave'){t.close();transports.delete(from)}else t.dispatch(msg)};serverUp=true;broadcast();return}
- if(!window.Peer){roomFailure('Модуль соединения недоступен.');return;}
- peer=new Peer(peerName(room),{debug:0});
- const failTimer=setTimeout(()=>{if(!serverUp)roomFailure('Не удалось связаться с игровой сетью. Проверьте интернет.')},16000);
- peer.on('open',()=>{clearTimeout(failTimer);serverUp=true;broadcast()});
- peer.on('connection',conn=>{conn.on('open',()=>register({send:m=>conn.send(m),onData:f=>conn.on('data',f),onClose:f=>conn.on('close',f)}))});
- peer.on('error',e=>{if(!serverUp){clearTimeout(failTimer);roomFailure('Не удалось создать комнату. Проверьте подключение и попробуйте ещё раз.')}else toast('Сеть временно недоступна: '+(e.type||'ошибка'))});
- peer.on('disconnected',()=>{toast('Переподключаем игровую сеть…');try{peer.reconnect()}catch{}});
+ const createdCode=room;
+ const ready=()=>{if(role!=='screen'||room!==createdCode)return;clearTimeout(failTimer);if(!serverUp){serverUp=true;broadcast()}};
+ const failTimer=setTimeout(()=>{if(!serverUp&&room===createdCode)roomFailure('Не удалось связаться с игровой сетью. Проверьте интернет.')},18000);
+ startRelayHost(roomSecret,{register,onReady:()=>{
+  if(role!=='screen'||room!==createdCode)return;const first=!relayReady;relayReady=true;ready();if(first&&serverUp)broadcast()
+ }}).then(stop=>{if(role==='screen'&&room===createdCode)relayHostStop=stop;else stop()}).catch(()=>{});
+ if(window.Peer){try{
+  peer=new Peer(peerName(room),{debug:0});
+  peer.on('open',ready);
+  peer.on('connection',conn=>{
+   const t={send:m=>{if(conn.open)conn.send(m)},onData:f=>conn.on('data',f),onClose:f=>conn.on('close',f),close:()=>conn.close()};
+   register(t)
+  });
+  peer.on('error',e=>{if(serverUp&&!relayReady)toast('Прямое подключение: '+(e.type||'ошибка'))});
+  peer.on('disconnected',()=>{try{peer.reconnect()}catch{}});
+ }catch{}}
 }
-function roomFailure(msg){app.innerHTML=header()+`<section class="card center"><h2>Не удалось создать комнату</h2><p>${esc(msg)}</p><button class="primary" id="retry">На главную</button></section>`;$('#retry').onclick=()=>{peer?.destroy?.();home()}}
+function roomFailure(msg){app.innerHTML=header()+`<section class="card center"><h2>Не удалось создать комнату</h2><p>${esc(msg)}</p><button class="primary" id="retry">На главную</button></section>`;$('#retry').onclick=()=>{relayHostStop?.();relayHostStop=null;peer?.destroy?.();serverUp=false;home()}}
 function broadcast(){if(!game||!serverUp)return;view=game.view();offset=0;renderScreen();for(const [id,p] of peers){try{p.send({type:'state',state:game.view(id),serverNow:Date.now()})}catch{}}}
 function scoreStrip(){
  const ps=[...view.players].sort((a,b)=>b.score-a.score);return '<div class="score-strip">'+ps.map(p=>`<div class="score ${p.id===view.turn?'turn':''} ${!p.online?'offline':''}"><span class="score-avatar">${avatar(p)}</span><div><small>${esc(p.name)}</small><b>${p.score} <span>балл.</span></b></div></div>`).join('')+'</div>'
@@ -102,11 +135,11 @@ function boardHTML(clickable=false){return '<div class="board">'+view.categories
 function roundCat(){return view.categories.find(c=>c.id===view.round.cat)}
 function progressPeople(){return '<div class="round-people">'+view.players.filter(p=>p.online).map(p=>`<span class="${view.round.answered.includes(p.id)?'done':''}">${avatar(p)} ${esc(p.name)} ${p.id===view.round.artist?'✏️':view.round.answered.includes(p.id)?'✓':'…'}</span>`).join('')+'</div>'}
 function screenLobby(){
- app.innerHTML=header()+`<section class="lobby"><div class="card room-card"><div class="eyebrow"><span class="dot"></span> КОМНАТА ОТКРЫТА</div><h1>Собираемся!</h1><p class="muted">Откройте камеру телефона и отсканируйте QR-код.</p><div class="qr-wrap" id="qr"></div><div class="room-code">${esc(room)}</div><div class="muted">Или введите код на главной странице игры</div><div class="room-actions"><button class="secondary" id="copy">Копировать ссылку</button><a class="secondary" href="${esc(urlFor(room))}" target="_blank" rel="noopener">Пульт игрока ↗</a></div></div>
+ app.innerHTML=header()+`<section class="lobby"><div class="card room-card"><div class="eyebrow"><span class="dot"></span> КОМНАТА ОТКРЫТА</div><h1>Собираемся!</h1><p class="muted">Откройте камеру телефона и отсканируйте QR-код.</p><div class="qr-wrap" id="qr"></div><div class="room-code">${esc(room)}</div><div class="muted">С телефона лучше сканировать QR или открыть полную ссылку.</div><div class="micro">${local?'Локальная проверка':relayReady?'✓ Мобильное подключение готово':'Подключаем мобильную сеть…'}</div><div class="room-actions"><button class="secondary" id="copy">Копировать ссылку</button><a class="secondary" href="${esc(urlFor(room))}" target="_blank" rel="noopener">Пульт игрока ↗</a></div></div>
  <div class="card roster"><div class="roster-head"><h2>Герои вечеринки</h2><span>${view.players.length} / 12</span></div>
  <div class="roster-grid">${view.players.map(p=>`<div class="roster-player"><div>${avatar(p)}</div><b>${esc(p.name)}</b><span class="${p.ready?'ready':'muted'}">${p.ready?'✓ Готов':'Ожидаем'}</span></div>`).join('')||'<div class="empty"><span>🎁</span><p>Пока никого нет.<br>Первый герой уже в пути!</p></div>'}</div>
  <div class="lobby-footer"><b>${view.players.length<2?'Нужно минимум 2 игрока':view.readyAt?'Начинаем через <span data-clock>'+clock()+'</span>…':'Когда все нажмут «Готов», игра начнётся автоматически'}</b><span class="muted">${view.limit===12?'Экспресс · 12 заданий':'Полная игра · 30 заданий'}</span></div></div></section>`;
- const qr=$('#qr');if(window.QRCode){new QRCode(qr,{text:urlFor(room),width:210,height:210,colorDark:'#091c2a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M})}else qr.textContent='QR недоступен — используйте ссылку';
+ const qr=$('#qr');if(window.QRCode){new QRCode(qr,{text:urlFor(room),width:240,height:240,colorDark:'#091c2a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M})}else qr.textContent='QR недоступен — используйте ссылку';
  $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(urlFor(room));toast('Ссылка скопирована!')}catch{toast(urlFor(room))}};
 }
 function screenRound(){
@@ -175,5 +208,5 @@ function initCanvas(artist){currentPointer=null;ownCanvas=$('#drawing');if(!ownC
  const end=()=>currentPointer=null;ownCanvas.onpointerup=end;ownCanvas.onpointercancel=end;ownCanvas.onlostpointercapture=end;
 }
 setInterval(()=>{if(role==='screen'&&game&&serverUp)game.tick();document.querySelectorAll('[data-clock]').forEach(e=>{e.textContent=clock();e.closest('.timer')?.classList.toggle('urgent',clock()<=5)});},250);
-window.addEventListener('beforeunload',()=>{if(local&&role==='player'&&connected)try{playerConn.send({type:'leave'})}catch{}});
+window.addEventListener('beforeunload',()=>{if(role==='screen')relayHostStop?.();if(role==='player'&&connected)try{if(local)playerConn.send({type:'leave'});else playerConn?.close?.()}catch{}});
 if(roomParam.length===6){room=roomParam;setProfileFromStorage();joinForm()}else home();
