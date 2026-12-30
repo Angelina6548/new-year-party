@@ -1,5 +1,6 @@
 import {Game,AVATARS,POINTS} from './engine.js';
-import {randomHex,startRelayHost,connectRelayPlayer} from './relay.js?v=3';
+import {randomHex} from './relay.js?v=3';
+import {startHttpHost,connectHttpPlayer} from './http-relay.js?v=4';
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const params=new URLSearchParams(location.search);
@@ -8,7 +9,7 @@ const roomParam=(params.get('room')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').
 const base=()=>location.origin+location.pathname;
 let roomSecret=new URLSearchParams(location.hash.slice(1)).get('k')||'';
 if(!/^[a-f0-9]{32}$/i.test(roomSecret))roomSecret='';
-const urlFor=code=>base()+'?room='+encodeURIComponent(code)+(local?'&local=1':'')+(roomSecret&&code===room?'#k='+roomSecret:'');
+const urlFor=code=>base()+'?v=4&room='+encodeURIComponent(code)+(local?'&local=1':'')+(roomSecret&&code===room?'#k='+roomSecret:'');
 const peerName=code=>'snowparty-2027-'+code.toLowerCase();
 const genCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');
 const newId=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
@@ -29,7 +30,7 @@ function home(){
  <div class="mode-label">ВЫБЕРИТЕ ФОРМАТ</div><div class="mode-set"><button data-mode="12" class="mode ${selectedLimit===12?'selected':''}"><b>⚡ Экспресс</b><span>12 заданий</span></button><button data-mode="30" class="mode ${selectedLimit===30?'selected':''}"><b>🎄 Полная игра</b><span>30 заданий</span></button></div>
  <button class="primary big" id="create">Создать комнату <span>→</span></button>
  <div class="join-inline"><input id="room-code" maxlength="6" placeholder="Код комнаты" aria-label="Код комнаты"><button class="secondary" id="join">Войти</button></div>
- <div class="micro">2–12 игроков · Без отдельного ведущего · Бесплатно</div></div>
+ <div class="micro">2–12 игроков · Без отдельного ведущего · Версия 4</div></div>
  <div class="hero-art"><div class="halo"></div><div class="orb">🎁</div><div class="floating f1">❄️</div><div class="floating f2">🎄</div><div class="floating f3">⭐</div><div class="floating f4">🎨</div><div class="glass-card"><span>СОБЕРИТЕ КОМПАНИЮ</span><div>🎅 &nbsp; 🦌 &nbsp; ⛄</div><strong>Новогодний турнир</strong><small>Побеждает самый находчивый!</small></div></div></section>
  <div class="steps"><div><b>01</b><span>Откройте на телевизоре<br><small>Создайте комнату</small></span></div><div><b>02</b><span>Сканируйте QR-код<br><small>Выберите своего героя</small></span></div><div><b>03</b><span>Играйте вместе<br><small>Все раунды автоматические</small></span></div></div>`;
  document.querySelectorAll('[data-mode]').forEach(x=>x.onclick=()=>{selectedLimit=Number(x.dataset.mode);home()});
@@ -77,10 +78,10 @@ function connectPlayer(){
  if(local){localBus=new BroadcastChannel('snow-demo-'+room);localBus.onmessage=e=>{if(e.data.to===profile.id)receive(e.data.msg)};playerConn={send:msg=>localBus.postMessage({from:profile.id,msg})};sendJoin();joinTimer=setInterval(sendJoin,1600);return}
  if(roomSecret){
   relayAbort=new AbortController();const signal=relayAbort.signal;
-  connectRelayPlayer(roomSecret,{signal,onData:receive,onClose:()=>{if(!valid()||!relayActive)return;if(connected)onLost();else direct()}}).then(conn=>{
+  connectHttpPlayer(roomSecret,{signal,onData:receive,onClose:()=>{if(!valid())return;if(connected)onLost();else fail('Связь с сервером комнаты потеряна. Открой новую ссылку комнаты.')}}).then(conn=>{
    if(!valid()||directStarted){conn.close();return}relayActive=true;playerConn=conn;sendJoin();joinTimer=setInterval(sendJoin,1600);
-   setTimeout(()=>{if(valid()&&relayActive&&!connected)direct()},6500)
-  }).catch(()=>{if(valid())direct()});
+   setTimeout(()=>{if(valid()&&relayActive&&!connected)fail('Сервер доступен, но экран не ответил. Убедись, что комната открыта на ноутбуке (версия 4).')},13000)
+  }).catch(()=>{if(valid())fail('Не удалось связаться с HTTPS-сервером комнаты. Проверь, что на ноутбуке открыт новый QR-код (версия 4).')});
  }else direct();
 }
 function send(msg){if(!connected||!playerConn){toast('Нет связи с комнатой');return}try{playerConn.send(msg)}catch{toast('Не удалось отправить. Попробуй ещё раз.')}}
@@ -109,13 +110,13 @@ async function createRoom(){
  if(local){localBus=new BroadcastChannel('snow-demo-'+room);let transports=new Map();localBus.onmessage=e=>{const {from,msg}=e.data;if(!from||!msg)return;let t=transports.get(from);if(!t){let onData;let close; t={send:m=>localBus.postMessage({to:from,msg:m}),onData:f=>onData=f,onClose:f=>close=f,dispatch:m=>onData?.(m),close:()=>close?.()};transports.set(from,t);register(t)}if(msg.type==='leave'){t.close();transports.delete(from)}else t.dispatch(msg)};serverUp=true;broadcast();return}
  const createdCode=room;
  const ready=()=>{if(role!=='screen'||room!==createdCode)return;clearTimeout(failTimer);if(!serverUp){serverUp=true;broadcast()}};
- const failTimer=setTimeout(()=>{if(!serverUp&&room===createdCode)roomFailure('Не удалось связаться с игровой сетью. Проверьте интернет.')},18000);
- startRelayHost(roomSecret,{register,onReady:()=>{
+ const failTimer=setTimeout(()=>{if(!serverUp&&room===createdCode)roomFailure('Не удалось связаться с игровой сетью. Проверьте интернет.')},26000);
+ startHttpHost(roomSecret,{register,onReady:()=>{
   if(role!=='screen'||room!==createdCode)return;const first=!relayReady;relayReady=true;ready();if(first&&serverUp)broadcast()
- }}).then(stop=>{if(role==='screen'&&room===createdCode)relayHostStop=stop;else stop()}).catch(()=>{});
+ },onClose:()=>{if(role==='screen'&&room===createdCode){relayReady=false;toast('Сервер комнаты недоступен. Создайте комнату заново.')}}}).then(stop=>{if(role==='screen'&&room===createdCode)relayHostStop=stop;else stop()}).catch(()=>{if(role==='screen'&&room===createdCode&&!serverUp){clearTimeout(failTimer);roomFailure('HTTPS-сервер недоступен. Проверьте интернет или попробуйте ещё раз.')}});
  if(window.Peer){try{
   peer=new Peer(peerName(room),{debug:0});
-  peer.on('open',ready);
+  peer.on('open',()=>{});
   peer.on('connection',conn=>{
    const t={send:m=>{if(conn.open)conn.send(m)},onData:f=>conn.on('data',f),onClose:f=>conn.on('close',f),close:()=>conn.close()};
    register(t)
@@ -135,7 +136,7 @@ function boardHTML(clickable=false){return '<div class="board">'+view.categories
 function roundCat(){return view.categories.find(c=>c.id===view.round.cat)}
 function progressPeople(){return '<div class="round-people">'+view.players.filter(p=>p.online).map(p=>`<span class="${view.round.answered.includes(p.id)?'done':''}">${avatar(p)} ${esc(p.name)} ${p.id===view.round.artist?'✏️':view.round.answered.includes(p.id)?'✓':'…'}</span>`).join('')+'</div>'}
 function screenLobby(){
- app.innerHTML=header()+`<section class="lobby"><div class="card room-card"><div class="eyebrow"><span class="dot"></span> КОМНАТА ОТКРЫТА</div><h1>Собираемся!</h1><p class="muted">Откройте камеру телефона и отсканируйте QR-код.</p><div class="qr-wrap" id="qr"></div><div class="room-code">${esc(room)}</div><div class="muted">С телефона лучше сканировать QR или открыть полную ссылку.</div><div class="micro">${local?'Локальная проверка':relayReady?'✓ Мобильное подключение готово':'Подключаем мобильную сеть…'}</div><div class="room-actions"><button class="secondary" id="copy">Копировать ссылку</button><a class="secondary" href="${esc(urlFor(room))}" target="_blank" rel="noopener">Пульт игрока ↗</a></div></div>
+ app.innerHTML=header()+`<section class="lobby"><div class="card room-card"><div class="eyebrow"><span class="dot"></span> КОМНАТА ОТКРЫТА</div><h1>Собираемся!</h1><p class="muted">Откройте камеру телефона и отсканируйте QR-код.</p><div class="qr-wrap" id="qr"></div><div class="room-code">${esc(room)}</div><div class="muted">С телефона лучше сканировать QR или открыть полную ссылку.</div><div class="micro">${local?'Локальная проверка':relayReady?'✓ Сервер комнаты подключён · версия 4':'Восстанавливаем связь с сервером…'}</div><div class="room-actions"><button class="secondary" id="copy">Копировать ссылку</button><a class="secondary" href="${esc(urlFor(room))}" target="_blank" rel="noopener">Пульт игрока ↗</a></div></div>
  <div class="card roster"><div class="roster-head"><h2>Герои вечеринки</h2><span>${view.players.length} / 12</span></div>
  <div class="roster-grid">${view.players.map(p=>`<div class="roster-player"><div>${avatar(p)}</div><b>${esc(p.name)}</b><span class="${p.ready?'ready':'muted'}">${p.ready?'✓ Готов':'Ожидаем'}</span></div>`).join('')||'<div class="empty"><span>🎁</span><p>Пока никого нет.<br>Первый герой уже в пути!</p></div>'}</div>
  <div class="lobby-footer"><b>${view.players.length<2?'Нужно минимум 2 игрока':view.readyAt?'Начинаем через <span data-clock>'+clock()+'</span>…':'Когда все нажмут «Готов», игра начнётся автоматически'}</b><span class="muted">${view.limit===12?'Экспресс · 12 заданий':'Полная игра · 30 заданий'}</span></div></div></section>`;
