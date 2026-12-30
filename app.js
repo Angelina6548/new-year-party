@@ -1,6 +1,7 @@
-import {Game,AVATARS,POINTS,stateKey} from './engine.js?v=5';
+import {Game,AVATARS,POINTS,stateKey} from './engine.js?v=6';
 import {randomHex} from './relay.js?v=3';
 import {startHttpHost,connectHttpPlayer} from './http-relay.js?v=5';
+import {PartySound,celebrate} from './effects.js?v=6';
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const params=new URLSearchParams(location.search);
@@ -9,11 +10,13 @@ const roomParam=(params.get('room')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').
 const base=()=>location.origin+location.pathname;
 let roomSecret=new URLSearchParams(location.hash.slice(1)).get('k')||'';
 if(!/^[a-f0-9]{32}$/i.test(roomSecret))roomSecret='';
-const urlFor=code=>base()+'?v=5&room='+encodeURIComponent(code)+(local?'&local=1':'')+(roomSecret&&code===room?'#k='+roomSecret:'');
+const urlFor=code=>base()+'?v=6&room='+encodeURIComponent(code)+(local?'&local=1':'')+(roomSecret&&code===room?'#k='+roomSecret:'');
 const peerName=code=>'snowparty-2027-'+code.toLowerCase();
 const genCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join('');
 const newId=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
-let role='home', game=null, room='', view=null, peer=null, playerConn=null, connected=false, connecting=false, profile=null, selectedAvatar=0, selectedLimit=30, peers=new Map(), localBus=null, offset=0, draft='', draftKey='', statusText='', serverUp=false, strokeColor='#102338',strokeWidth=5, ownCanvas=null, currentPointer=null, reconnectTimer=0, lastStrokeTime=0;
+let role='home', game=null, room='', view=null, peer=null, playerConn=null, connected=false, connecting=false, profile=null, selectedAvatar=0, selectedLimit=40, peers=new Map(), localBus=null, offset=0, draft='', draftKey='', statusText='', serverUp=false, strokeColor='#102338',strokeWidth=5, ownCanvas=null, currentPointer=null, reconnectTimer=0, lastStrokeTime=0;
+const partySound=new PartySound();let screenCueKey='',playerCueKey='';
+function safeLocalStorage(){try{return localStorage}catch{return null}}
 let connectionEpoch=0,relayAbort=null,relayHostStop=null,relayReady=false,attemptTimer=0,joinTimer=0;
 let playerHealthy=true,everJoined=false,pendingAction=null,actionTimer=0,playerRenderKey='',screenRenderKey='',strokeBuffer=[],strokeTimer=0,hostStrokeBuffer=[],hostStrokeTimer=0,hostStrokeKey='',lastSync=0,wakeLock=null;
 const playerStorage=()=> 'snow-player-'+room+(roomSecret?'-'+roomSecret:'');
@@ -33,16 +36,16 @@ function avatar(p){return AVATARS[p?.avatar]?.[0]||'❄️'}
 function person(id){return view?.players.find(p=>p.id===id)}
 function seconds(){return Math.max(0,Math.ceil(((view?.phase==='lobby'?view?.readyAt:view?.deadline)||0)-timeNow())/1000)}
 function clock(){let d=view?.phase==='lobby'?view.readyAt:view?.deadline;return d?Math.max(0,Math.ceil((d-timeNow())/1000)):0;}
-function header(){return '<header>'+brand()+'<div class="header-right">'+(view?'<span class="roomtag">КОМНАТА <b>'+esc(view.code)+'</b></span>':'')+(role==='screen'?'<button class="mini" id="fullscreen" title="На весь экран">⛶</button>':'')+'</div></header>'}
+function header(){return '<header>'+brand()+'<div class="header-right">'+(view?'<span class="roomtag">КОМНАТА <b>'+esc(view.code)+'</b></span>':'')+(role==='screen'?'<button class="mini" id="sound-toggle" aria-label="Звук игры" aria-pressed="'+partySound.enabled+'" title="Звук игры">'+(partySound.enabled?'🔊':'🔇')+'</button><button class="mini" id="fullscreen" title="На весь экран">⛶</button>':'')+'</div></header>'}
 function home(){
  role='home';if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null}app.className='home';app.innerHTML=header()+`
  <section class="hero"><div class="hero-copy"><div class="eyebrow"><span class="dot"></span> НОВОГОДНЯЯ ИГРА ДЛЯ ДРУЗЕЙ</div>
  <h1>Праздник<br>начинается <em>здесь.</em></h1>
- <p class="lead">Большой экран. Телефоны вместо пультов. Шесть категорий, секретные задания и соревнование до последнего балла.</p>
- <div class="mode-label">ВЫБЕРИТЕ ФОРМАТ</div><div class="mode-set"><button data-mode="12" class="mode ${selectedLimit===12?'selected':''}"><b>⚡ Экспресс</b><span>12 заданий</span></button><button data-mode="30" class="mode ${selectedLimit===30?'selected':''}"><b>🎄 Полная игра</b><span>30 заданий</span></button></div>
+ <p class="lead">Большой экран. Телефоны вместо пультов. Восемь категорий, 120 секретных заданий и соревнование до последнего балла.</p>
+ <div class="mode-label">ВЫБЕРИТЕ ФОРМАТ</div><div class="mode-set"><button data-mode="12" class="mode ${selectedLimit===12?'selected':''}"><b>⚡ Экспресс</b><span>12 заданий</span></button><button data-mode="40" class="mode ${selectedLimit===40?'selected':''}"><b>🎄 Полная игра</b><span>40 заданий</span></button></div>
  <button class="primary big" id="create">Создать комнату <span>→</span></button>
  <div class="join-inline"><input id="room-code" maxlength="6" placeholder="Код комнаты" aria-label="Код комнаты"><button class="secondary" id="join">Войти</button></div>
- <div class="micro">2–12 игроков · Без отдельного ведущего · Версия 5</div></div>
+ <div class="micro">2–12 игроков · 120 заданий в банке · Версия 6</div></div>
  <div class="hero-art"><div class="halo"></div><div class="orb">🎁</div><div class="floating f1">❄️</div><div class="floating f2">🎄</div><div class="floating f3">⭐</div><div class="floating f4">🎨</div><div class="glass-card"><span>СОБЕРИТЕ КОМПАНИЮ</span><div>🎅 &nbsp; 🦌 &nbsp; ⛄</div><strong>Новогодний турнир</strong><small>Побеждает самый находчивый!</small></div></div></section>
  <div class="steps"><div><b>01</b><span>Откройте на телевизоре<br><small>Создайте комнату</small></span></div><div><b>02</b><span>Сканируйте QR-код<br><small>Выберите своего героя</small></span></div><div><b>03</b><span>Играйте вместе<br><small>Все раунды автоматические</small></span></div></div>`;
  document.querySelectorAll('[data-mode]').forEach(x=>x.onclick=()=>{selectedLimit=Number(x.dataset.mode);home()});
@@ -116,8 +119,8 @@ function connectPlayer(){
   relayAbort=new AbortController();const signal=relayAbort.signal;
   connectHttpPlayer(roomSecret,{signal,onData:receive,onStatus:online=>{if(!valid()||!connected)return;playerHealthy=online;statusText=online?'':'Нестабильная связь. Подождите…';if(online){requestSync();if(pendingAction)retryAction()}updateStatus();refreshControls()},onClose:()=>{if(!valid())return;if(connected)onLost();else fail('Связь с сервером комнаты потеряна. Открой новую ссылку комнаты.')}}).then(conn=>{
    if(!valid()||directStarted){conn.close();return}relayActive=true;playerConn=conn;sendJoin();joinTimer=setInterval(sendJoin,1600);
-   setTimeout(()=>{if(valid()&&relayActive&&!connected)fail('Сервер доступен, но экран не ответил. Убедись, что комната открыта на ноутбуке (версия 5).')},20000)
-  }).catch(()=>{if(valid())fail('Не удалось связаться с HTTPS-сервером комнаты. Проверь, что на ноутбуке открыт новый QR-код (версия 5).')});
+   setTimeout(()=>{if(valid()&&relayActive&&!connected)fail('Сервер доступен, но экран не ответил. Убедись, что комната открыта на ноутбуке (версия 6).')},20000)
+  }).catch(()=>{if(valid())fail('Не удалось связаться с HTTPS-сервером комнаты. Проверь, что на ноутбуке открыт новый QR-код (версия 6).')});
  }else direct();
 }
 function send(msg){if(!connected||!playerHealthy||!playerConn){toast('Связь восстанавливается. Подожди немного.');return false}try{playerConn.send(msg);return true}catch{toast('Не удалось отправить. Попробуй ещё раз.');return false}}
@@ -129,9 +132,10 @@ function flushStrokes(){clearTimeout(strokeTimer);strokeTimer=0;const items=stro
 function flushHostStrokes(){clearTimeout(hostStrokeTimer);hostStrokeTimer=0;if(!hostStrokeBuffer.length)return;const segments=hostStrokeBuffer;hostStrokeBuffer=[];if(game.phase!=='round'||stateKey(game)!==hostStrokeKey)return;for(const [id,p] of peers)if(id!==game.round.artist)try{p.send({type:'strokes',key:hostStrokeKey,end:game.round.strokeSeq,segments})}catch{}}
 function relayStroke(id,segments,key){if(stateKey(game)!==key||game.phase!=='round'||!Array.isArray(segments)||segments.length>40)return;for(const seg of segments){if(!game.stroke(id,seg))continue;const valid=seg.type==='clear'?{type:'clear'}:game.round.strokes.at(-1);paintSegment(ownCanvas,valid);if(hostStrokeKey!==key){hostStrokeBuffer=[];hostStrokeKey=key}hostStrokeBuffer.push(valid)}if(hostStrokeBuffer.length&&!hostStrokeTimer)hostStrokeTimer=setTimeout(flushHostStrokes,90)}
 async function createRoom(){
- role='screen';screenRenderKey='';hostStrokeBuffer=[];clearTimeout(hostStrokeTimer);hostStrokeTimer=0;room=genCode();keepAwake();roomSecret=local?'':randomHex(16);serverUp=false;relayReady=false;peers.clear();app.className='screen';app.innerHTML=header()+'<section class="card center"><div class="spinner">❄</div><h2>Создаём комнату…</h2><p class="muted">Подключение к игровой сети</p></section>';
- const {CATEGORIES}=await import('./questions.js');
- game=new Game(CATEGORIES,{code:room,limit:selectedLimit,onChange:()=>broadcast()});
+ role='screen';screenCueKey='';partySound.unlock();screenRenderKey='';hostStrokeBuffer=[];clearTimeout(hostStrokeTimer);hostStrokeTimer=0;room=genCode();keepAwake();roomSecret=local?'':randomHex(16);serverUp=false;relayReady=false;peers.clear();app.className='screen';app.innerHTML=header()+'<section class="card center"><div class="spinner">❄</div><h2>Создаём комнату…</h2><p class="muted">Подключение к игровой сети</p></section>';
+ const {createDeck,recordSeen}=await import('./questions.js?v=6');
+ const storage=local?null:safeLocalStorage();const categories=createDeck({storage});
+ game=new Game(categories,{code:room,limit:selectedLimit,onChange:()=>broadcast(),onQuestion:q=>recordSeen(q,storage)});
  const sendState=(transport,id,full=false)=>{const state=game.view(id,{includeStrokes:full||game.phase!=='round'||game.round.q.kind!=='draw'});transport.send({type:'state',state,full,serverNow:Date.now()})};
  function register(transport){let boundId=null;transport.onData(msg=>{
   if(!msg||typeof msg!=='object')return;
@@ -179,27 +183,41 @@ function boardHTML(clickable=false){return '<div class="board">'+view.categories
 function roundCat(){return view.categories.find(c=>c.id===view.round.cat)}
 function progressPeople(){return '<div class="round-people">'+view.players.filter(p=>p.online).map(p=>`<span class="${view.round.answered.includes(p.id)?'done':''}">${avatar(p)} ${esc(p.name)} ${p.id===view.round.artist?'✏️':view.round.answered.includes(p.id)?'✓':'…'}</span>`).join('')+'</div>'}
 function screenLobby(){
- app.innerHTML=header()+statusBanner()+`<section class="lobby"><div class="card room-card"><div class="eyebrow"><span class="dot"></span> КОМНАТА ОТКРЫТА</div><h1>Собираемся!</h1><p class="muted">Откройте камеру телефона и отсканируйте QR-код.</p><div class="qr-wrap" id="qr"></div><div class="room-code">${esc(room)}</div><div class="muted">С телефона лучше сканировать QR или открыть полную ссылку.</div><div class="micro">${local?'Локальная проверка':relayReady?'✓ Сервер комнаты подключён · версия 5':'Восстанавливаем связь с сервером…'}</div><div class="room-actions"><button class="secondary" id="copy">Копировать ссылку</button><a class="secondary" href="${esc(urlFor(room))}" target="_blank" rel="noopener">Пульт игрока ↗</a></div></div>
+ app.innerHTML=header()+statusBanner()+`<section class="lobby"><div class="card room-card"><div class="eyebrow"><span class="dot"></span> КОМНАТА ОТКРЫТА</div><h1>Собираемся!</h1><p class="muted">Откройте камеру телефона и отсканируйте QR-код.</p><div class="qr-wrap" id="qr"></div><div class="room-code">${esc(room)}</div><div class="muted">С телефона лучше сканировать QR или открыть полную ссылку.</div><div class="micro">${local?'Локальная проверка':relayReady?'✓ Сервер комнаты подключён · версия 6':'Восстанавливаем связь с сервером…'}</div><div class="room-actions"><button class="secondary" id="copy">Копировать ссылку</button><a class="secondary" href="${esc(urlFor(room))}" target="_blank" rel="noopener">Пульт игрока ↗</a></div></div>
  <div class="card roster"><div class="roster-head"><h2>Герои вечеринки</h2><span>${view.players.length} / 12</span></div>
  <div class="roster-grid">${view.players.map(p=>`<div class="roster-player"><div>${avatar(p)}</div><b>${esc(p.name)}</b><span class="${p.ready?'ready':'muted'}">${p.ready?'✓ Готов':'Ожидаем'}</span></div>`).join('')||'<div class="empty"><span>🎁</span><p>Пока никого нет.<br>Первый герой уже в пути!</p></div>'}</div>
- <div class="lobby-footer"><b>${view.players.length<2?'Нужно минимум 2 игрока':view.readyAt?'Начинаем через <span data-clock>'+clock()+'</span>…':'Когда все нажмут «Готов», игра начнётся автоматически'}</b><span class="muted">${view.limit===12?'Экспресс · 12 заданий':'Полная игра · 30 заданий'}</span></div></div></section>`;
+ <div class="lobby-footer"><b>${view.players.length<2?'Нужно минимум 2 игрока':view.readyAt?'Начинаем через <span data-clock>'+clock()+'</span>…':'Когда все нажмут «Готов», игра начнётся автоматически'}</b><span class="muted">${view.limit===12?'Экспресс · 12 заданий':'Полная игра · 40 заданий'}</span></div></div></section>`;
  const qr=$('#qr');if(window.QRCode){new QRCode(qr,{text:urlFor(room),width:240,height:240,colorDark:'#091c2a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M})}else qr.textContent='QR недоступен — используйте ссылку';
  $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(urlFor(room));toast('Ссылка скопирована!')}catch{toast(urlFor(room))}};
+}
+function mediaHTML(r,mobile=false,whole=false){
+ if(!r?.image)return '';
+ const scale=whole?1:Math.max(1,Math.min(3,Number(r.crop)||1)),src=esc(r.image),alt=r.kind==='object'?(whole?'Предмет целиком':'Увеличенный фрагмент предмета'):'Кадр из фильма';
+ if(whole)return '<img class="reveal-image" src="'+src+'" alt="'+alt+'">';
+ if(scale>1||r.kind==='object')return '<div class="fragment-frame '+(r.kind==='film'?'film-crop':'object-crop')+'"><img src="'+src+'" style="--zoom:'+scale+'" alt="'+alt+'"></div>';
+ return '<img class="'+(mobile?'phone-still':'film-still')+'" src="'+src+'" alt="'+alt+'">';
 }
 function screenRound(){
  const r=view.round,c=roundCat(),artist=person(r.artist);
  return `<section class="card round-card" style="--cat:${c.color}"><div class="round-top"><span class="category-pill">${c.icon} ${esc(c.name)} · ${r.points}</span>${timerHTML()}</div>
  <h1 class="${r.cat==='emoji'?'emoji-prompt':''}">${esc(r.prompt)}</h1>
- ${r.kind==='film'?'<img class="film-still" src="'+esc(r.image)+'" alt="Кадр из фильма">':''}
+ ${mediaHTML(r)}
  ${r.kind==='choice'?'<div class="screen-options">'+r.options.map((o,i)=>`<div><span>${String.fromCharCode(65+i)}</span>${esc(o)}</div>`).join('')+'</div>':''}
  ${r.kind==='draw'?'<p class="muted">Рисует '+avatar(artist)+' '+esc(artist?.name)+' · <span id="screen-guesses">'+r.guessCount+'</span> отгадали</p><div class="draw-frame"><canvas id="drawing" width="900" height="540"></canvas></div>':''}
  <div class="round-bottom">${progressPeople()}<span class="muted">Ответы — на телефонах</span></div></section>`
 }
 function revealHTML(isMobile=false){
- const r=view.round,c=roundCat(),my=profile&&r.awarded?.[profile.id];return `<section class="card reveal-card"><div class="category-pill" style="--cat:${c.color}">${c.icon} ${esc(c.name)} · ${r.points}</div><div class="eyebrow">ПРАВИЛЬНЫЙ ОТВЕТ</div><h1>${esc(r.answer)}</h1>${r.fact?'<p>'+esc(r.fact)+'</p>':''}${isMobile?'<div class="result-points '+(my?'positive':'')+'">'+(my?'+'+my+' баллов 🎉':'0 баллов')+'</div>':'<div class="reveal-scores">'+view.players.map(p=>`<div><span>${avatar(p)} ${esc(p.name)}</span><b class="${r.awarded?.[p.id]?'positive':'muted'}">${r.awarded?.[p.id]?'+'+r.awarded[p.id]:'0'}</b></div>`).join('')+'</div>'}${r.source?'<a class="source" href="'+esc(r.source)+'" target="_blank" rel="noopener">Источник изображения</a>':''}<p class="muted">Следующий ход через <b data-clock>${clock()}</b> сек.</p></section>`
+ const r=view.round,c=roundCat(),my=profile&&r.awarded?.[profile.id];return `<section class="card reveal-card"><div class="category-pill" style="--cat:${c.color}">${c.icon} ${esc(c.name)} · ${r.points}</div><div class="eyebrow">ПРАВИЛЬНЫЙ ОТВЕТ</div><h1>${esc(r.answer)}</h1>${r.kind==='object'?mediaHTML(r,isMobile,true):''}${r.fact?'<p>'+esc(r.fact)+'</p>':''}${isMobile?'<div class="result-points '+(my?'positive':'')+'">'+(my?'+'+my+' баллов 🎉':'0 баллов')+'</div>':'<div class="reveal-scores">'+view.players.map(p=>`<div><span>${avatar(p)} ${esc(p.name)}</span><b class="${r.awarded?.[p.id]?'positive':'muted'}">${r.awarded?.[p.id]?'+'+r.awarded[p.id]:'0'}</b></div>`).join('')+'</div>'}${r.source?'<a class="source" href="'+esc(r.source)+'" target="_blank" rel="noopener">Источник изображения</a>':''}<p class="muted">Следующий ход через <b data-clock>${clock()}</b> сек.</p></section>`
 }
 function endHTML(){
  const sorted=[...view.players].sort((a,b)=>b.score-a.score);const top=sorted[0]?.score||0;const winners=sorted.filter(p=>p.score===top);return `<section class="card end-card"><div class="trophy">🏆</div><div class="eyebrow">ФИНАЛ НОВОГОДНЕЙ ИГРЫ</div><h1>${winners.length>1?'Ничья!':'Победитель!'}</h1><div class="champion">${winners.map(p=>avatar(p)+' '+esc(p.name)).join(' · ')}</div><div class="total">${top} баллов</div><div class="ranking">${sorted.map((p,i)=>`<div><span>${i+1}.</span><span>${avatar(p)} ${esc(p.name)}</span><b>${p.score}</b></div>`).join('')}</div><a class="primary big" href="${base()}">На главную</a></section>`
+}
+function showScreenEffects(){
+ const key=stateKey(view);const btn=$('#sound-toggle');if(btn)btn.onclick=()=>{const enabled=partySound.toggle();btn.textContent=enabled?'🔊':'🔇';btn.setAttribute('aria-pressed',String(enabled));toast(enabled?'Звук включён':'Звук выключен')};
+ if(screenCueKey===key)return;screenCueKey=key;
+ if(view.phase==='round')partySound.play('tap');
+ else if(view.phase==='reveal'){const won=Object.keys(view.round?.awarded||{}).length>0;partySound.play(won?'correct':'wrong');if(won)$('.reveal-card')?.classList.add('reward-reveal')}
+ else if(view.phase==='end'){partySound.play('win');celebrate(app)}
 }
 function renderScreen(){
  if(role!=='screen'||!view)return;app.className='screen';
@@ -211,13 +229,13 @@ function renderScreen(){
   app.innerHTML=header()+statusBanner()+scoreStrip()+progress()+(view.phase==='board'?`<section class="board-head"><div><h1>Выбери задание</h1><p>${avatar(turn)} <b>${esc(turn?.name)}</b> выбирает категорию на телефоне</p></div>${timerHTML()}</section>`+boardHTML():view.phase==='round'?screenRound():revealHTML());
   initCanvas(false);
  }
- updateStatus();const fs=$('#fullscreen');if(fs)fs.onclick=()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>toast('Используйте полноэкранный режим браузера'))};
+ updateStatus();showScreenEffects();const fs=$('#fullscreen');if(fs)fs.onclick=()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>toast('Используйте полноэкранный режим браузера'))};
 }
 function readyUI(p){return `<section class="card center player-lobby"><div class="selected-hero">${avatar(p)}</div><h1>Привет, ${esc(p.name)}!</h1><p class="muted">Комната ${esc(view.code)} · ${view.players.length} игрока(ов)</p><div class="mini-roster">${view.players.map(x=>`<span>${avatar(x)} ${esc(x.name)} ${x.ready?'✓':''}</span>`).join('')}</div><button class="primary big ${p.ready?'ready-button':''}" id="ready">${p.ready?'✓ Готов! (отменить)':'Я готов!'}</button><p class="muted">${view.readyAt?'Начинаем через <b data-clock>'+clock()+'</b> сек.':view.players.length<2?'Ждём ещё хотя бы одного игрока':'Игра начнётся, когда все будут готовы.'}</p></section>`;}
 function roundPlayer(p){
  const r=view.round,c=roundCat(),artist=person(r.artist),isArtist=r.artist===p.id,answered=r.answered.includes(p.id);
  let ui=`<section class="card mobile-round"><div class="round-top"><span class="category-pill" style="--cat:${c.color}">${c.icon} ${esc(c.name)} · ${r.points}</span>${timerHTML()}</div><h2 class="${r.cat==='emoji'?'emoji-prompt':''}">${esc(r.prompt)}</h2>`;
- if(r.kind==='film')ui+='<img class="phone-still" src="'+esc(r.image)+'" alt="Кадр из фильма">';
+ if(r.image)ui+=mediaHTML(r,true);
  if(r.kind==='draw'){
   if(isArtist)ui+=`<div class="secret"><span>ТОЛЬКО ДЛЯ ТЕБЯ</span><b>${esc(r.secret)}</b><small>Рисуй без букв, цифр и подсказок!</small></div>`;
   else ui+='<p class="muted">Рисует '+avatar(artist)+' '+esc(artist?.name)+'</p>';
@@ -250,7 +268,7 @@ function renderPlayer(){
  initCanvas(view.phase==='round'&&view.round.kind==='draw'&&view.round.artist===p.id);
  document.querySelectorAll('[data-ink]').forEach(b=>b.onclick=()=>{strokeColor=b.dataset.ink;document.querySelectorAll('[data-ink]').forEach(x=>x.classList.toggle('selected',x===b))});
  if($('#clear-draw'))$('#clear-draw').onclick=()=>{if(!playerHealthy||!connected||view.pausedAt!=null)return;const seg={type:'clear'};paintSegment(ownCanvas,seg);view.round.strokes=[];queueStroke(seg)};
- updateStatus();refreshControls()
+ updateStatus();refreshControls();const cue=stateKey(view);if(playerCueKey!==cue){playerCueKey=cue;if(view.phase==='reveal'&&view.round.awarded?.[profile.id])$('.reveal-card')?.classList.add('reward-reveal');if(view.phase==='end')celebrate(app,true)}
 }
 function paintSegment(canvas,seg){if(!canvas||!seg)return;let ctx=canvas.getContext('2d');if(seg.type==='clear'){ctx.clearRect(0,0,canvas.width,canvas.height);return}let [x,y,a,b]=seg.coords;ctx.strokeStyle=seg.color;ctx.lineWidth=seg.width*1.6;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(x*canvas.width,y*canvas.height);ctx.lineTo(a*canvas.width,b*canvas.height);ctx.stroke()}
 function initCanvas(artist){currentPointer=null;ownCanvas=$('#drawing');if(!ownCanvas)return;for(const seg of view.round.strokes||[])paintSegment(ownCanvas,seg);if(!artist)return;

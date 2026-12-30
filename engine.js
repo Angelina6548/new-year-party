@@ -1,14 +1,45 @@
 export const POINTS=[10,20,30,40,50];
 export const AVATARS=[['🎅','Дед Мороз'],['🤶','Снежная фея'],['🦌','Олень'],['⛄','Снеговик'],['🦊','Лисёнок'],['🐧','Пингвин'],['🐻‍❄️','Белый медведь'],['🦉','Полярная сова'],['🧝','Эльф'],['🐿️','Бельчонок'],['🐇','Заяц'],['🧸','Медвежонок']];
 export const clean=s=>String(s??'').toLowerCase().replace(/ё/g,'е').replace(/[^а-яa-z0-9]+/g,' ').trim();
-const matches=(q,s)=>[q.answer,...(q.aliases||[])].some(a=>clean(a)===clean(s));
+// Exact aliases first. Then tolerate a small insertion, deletion, substitution or
+// adjacent transposition in longer typed answers, never in choice/number answers.
+function typoDistance(a,b,max){
+ if(Math.abs(a.length-b.length)>max)return max+1;
+ let prev2=null,prev=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){
+  const row=[i];
+  for(let j=1;j<=b.length;j++){
+   let x=Math.min(row[j-1]+1,prev[j]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));
+   if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])x=Math.min(x,prev2[j-2]+1);
+   row[j]=x;
+  }
+  prev2=prev;prev=row;
+ }
+ return prev[b.length]
+}
+export function matchesAnswer(q,s){
+ const value=clean(s);if(!value)return false;
+ return [q.answer,...(q.aliases||[])].some(raw=>{
+  const target=clean(raw);
+  if(target===value)return true;
+  if(q.kind==='choice'||!target)return false;
+  const a=target.replace(/ /g,''),b=value.replace(/ /g,'');
+  if(a===b)return true;
+  if(/\d/.test(a+b)&&(a.match(/\d+/g)||[]).join(':')!==(b.match(/\d+/g)||[]).join(':'))return false;
+  if(/^\d+$/.test(a)||/^\d+$/.test(b))return false;
+  const length=Math.max(a.length,b.length),allowed=length>=14?2:length>=5?1:0;
+  if(!allowed||Math.min(a.length,b.length)<4)return false;
+  return typoDistance(a,b,allowed)<=allowed;
+ })
+}
+const matches=matchesAnswer;
 const shuffle=a=>{let b=[...a];for(let i=b.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]]}return b};
 const random=a=>a[Math.floor(Math.random()*a.length)];
 const NETWORK_GRACE=1200;
 export const stateKey=v=>v.phase+':'+(v.played??v.history?.length??0)+':'+(v.round?.cat??'')+':'+(v.round?.level??'');
 export class Game {
- constructor(categories,{code,limit=30,now=()=>Date.now(),onChange=()=>{}}={}){
-  this.cats=categories;this.code=code;this.limit=limit;this.now=now;this.onChange=onChange;this.players=[];this.used=[];this.phase='lobby';this.turn=null;this.round=null;this.deadline=0;this.readyAt=0;this.history=[];this.lastArtist=null;this.networkOnline=true;this.pausedAt=null;this.pauseReason='';this.actionLog=new Map();
+ constructor(categories,{code,limit=40,now=()=>Date.now(),onChange=()=>{},onQuestion=()=>{}}={}){
+  this.cats=categories;this.code=code;this.limit=limit;this.now=now;this.onChange=onChange;this.onQuestion=onQuestion;this.players=[];this.used=[];this.phase='lobby';this.turn=null;this.round=null;this.deadline=0;this.readyAt=0;this.history=[];this.lastArtist=null;this.networkOnline=true;this.pausedAt=null;this.pauseReason='';this.actionLog=new Map();
  }
  changed(){this.onChange();}
  active(){return this.players.filter(p=>p.online)}
@@ -59,7 +90,7 @@ export class Game {
   if(this.phase!=='board'||id!==this.turn||this.pausedAt!==null||(!automatic&&this.now()>this.deadline+NETWORK_GRACE))return false;
   const c=this.cats.find(c=>c.id===cat),q=c?.rows[level];if(!q||this.used.includes(cat+':'+level))return false;
   const active=this.active();if(active.length<2)return false;
-  this.used.push(cat+':'+level);
+  this.used.push(cat+':'+level);try{this.onQuestion(q)}catch{}
   let artist=null;
   if(q.kind==='draw'){let pool=active.filter(p=>p.id!==this.lastArtist);artist=random(pool.length?pool:active).id;this.lastArtist=artist;}
   this.round={cat,level,points:POINTS[level],q,artist,options:q.options?shuffle(q.options):[],answers:{},attempts:{},strokes:[],strokeSeq:0,started:this.now(),awarded:{},winners:[]};
@@ -113,7 +144,7 @@ export class Game {
  }
  view(id=null,{includeStrokes=true}={}){
   const r=this.round, q=r?.q;
-  let round=r?{cat:r.cat,level:r.level,points:r.points,kind:q.kind,prompt:q.prompt,image:q.image,artist:r.artist,options:r.options,answered:Object.keys(r.answers),attempts:r.attempts[id]||0,myAnswer:r.answers[id]?.value??null,...(includeStrokes?{strokes:r.strokes.slice()}:{}),strokeSeq:r.strokeSeq,guessCount:r.winners.length}:null;
+  let round=r?{cat:r.cat,level:r.level,points:r.points,kind:q.kind,prompt:q.prompt,image:q.image,crop:q.crop,artist:r.artist,options:r.options,answered:Object.keys(r.answers),attempts:r.attempts[id]||0,myAnswer:r.answers[id]?.value??null,...(includeStrokes?{strokes:r.strokes.slice()}:{}),strokeSeq:r.strokeSeq,guessCount:r.winners.length}:null;
   if(round&&id===r.artist&&this.phase==='round')round.secret=q.answer;
   if(round&&this.phase==='reveal'){round.answer=q.answer;round.fact=q.fact;round.source=q.source;round.awarded=r.awarded;round.results=r.answers;}
   return {code:this.code,limit:this.limit,phase:this.phase,categories:this.cats.map(({id,name,icon,color})=>({id,name,icon,color})),players:this.players.map(({id,name,avatar,score,correct,ready,online})=>({id,name,avatar,score,correct,ready,online})),used:this.used.slice(),turn:this.turn,round,deadline:this.deadline,readyAt:this.readyAt,pausedAt:this.pausedAt,pauseReason:this.pauseReason,played:this.history.length};

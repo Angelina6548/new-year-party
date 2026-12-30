@@ -1,43 +1,52 @@
-// Секретный банк заданий. Не открывайте перед игрой!
-const mc = (prompt, answer, wrong, fact) => ({kind:'choice',prompt,answer,options:[answer,...wrong],fact});
-const txt = (prompt,answer,aliases=[],fact='') => ({kind:'text',prompt,answer,aliases,fact});
-const draw=(answer,aliases=[])=>({kind:'draw',prompt:'Угадай, что рисует художник!',answer,aliases});
-const film=(id,answer,aliases,source)=>({kind:'film',prompt:'Назовите фильм по кадру',image:'assets/stills/shot-'+id+'.jpg',answer,aliases,source});
-export const CATEGORIES=[
- {id:'know',name:'Новогодние вопросы',icon:'🎄',color:'#69d8ba',rows:[
- mc('В каком месяце в России встречают Новый год в ночь с последнего числа?','Декабрь',['Январь','Ноябрь','Февраль'],'Новый год наступает в полночь с 31 декабря на 1 января.'),
- mc('Какой город считается официальной родиной российского Деда Мороза?','Великий Устюг',['Вологда','Кострома','Петрозаводск'],'В Великом Устюге находится его резиденция.'),
- mc('В какой стране существует обычай съедать двенадцать виноградин под бой часов?','Испания',['Исландия','Греция','Япония'],'Каждая виноградина символизирует месяц наступающего года.'),
- mc('Какой напиток традиционно связывают с английским рождественским пуншем, приготовленным из яиц?','Эгг-ног',['Сангрия','Глинтвейн','Сбитень'],'Эгг-ног делают на основе молока, сливок и яиц.'),
- mc('Как называется шотландский праздник встречи Нового года?','Хогманай',['Лой Кратонг','Омэдзоно','Юль'],'Hogmanay — традиционное шотландское название праздника.') ]},
- {id:'riddle',name:'Морозные загадки',icon:'🧩',color:'#ffd37c',rows:[
- txt('На морозе нос краснеет, на ладошке сразу тает. Что это?','Снежинка',['снег','снежинки']),
- txt('В доме выросло дерево, а весной его не стало. На ветвях огни, но не горит ни листа. Что это?','Новогодняя ёлка',['ёлка','елочка','ель','новогоднее дерево']),
- txt('В шкафу не живу, а на руке — домик. У четырёх жильцов одна комната, у пятого отдельная.','Варежка',['варежки','рукавица','рукавицы']),
- txt('С крыши вниз расту, холод люблю, а от тепла исчезаю.','Сосулька',['сосульки']),
- txt('С каждым ударом всё ближе то, чего ещё нет. Ровно в двенадцать старое становится прошлым. Что слышим?','Бой курантов',['куранты','часы','бой часов','удары часов']) ]},
- {id:'draw',name:'Угадай художника',icon:'🎨',color:'#ef9fc6',rows:[
- draw('Снеговик',['снежный человек']),
- draw('Сани',['санки','салазки']),
- draw('Рождественский венок',['венок','новогодний венок']),
- draw('Ледяная скульптура',['скульптура из льда','ледовая скульптура','фигура из льда']),
- draw('Северное сияние',['полярное сияние','аврора','сияние']) ]},
- {id:'film',name:'Кино по кадру',icon:'🎬',color:'#a9a9ff',rows:[
- film(1,'Один дома',['home alone','один дома 1'],'https://www.filmmining101.com/reviews/home-alone-review'),
- film(2,'Гринч — похититель Рождества',['гринч','grinch','гринч похититель рождества','как гринч украл рождество'],'https://kultura.gazeta.pl/kultura/7%2C114438%2C32470625%2C25-lat-temu-wcielil-sie-w-grincha-prace-na-planie-wspomina.html'),
- film(3,'Ирония судьбы, или С лёгким паром!',['ирония судьбы','с легким паром','ирония судьбы или с лёгким паром'],'https://psychologies.today/ironiya-sudby/'),
- film(4,'Ёлки',['елки','ёлки 2010','елки 1'],'https://www.film.ru/movies/elki'),
- film(5,'Карнавальная ночь',['карнавальная ночь 1956'],'https://www.kp.ru/afisha/msk/obzory/kino/ehldar-ryazanov-o-filme-karnavalnaya-noch/') ]},
- {id:'emoji',name:'Эмодзи-ребусы',icon:'✨',color:'#9bd8f6',rows:[
- txt('⛄ + 🥕 + 🧣','Снеговик',[]),
- txt('🌲 + 💡 + 🔌','Гирлянда',['новогодняя гирлянда','елочная гирлянда']),
- txt('🧊 + 👟 + 🔪','Коньки',['катание на коньках','ледовые коньки']),
- txt('🦌 + 🛷 + 🎅','Сани Санты',['сани санта клауса','упряжка санты','сани деда мороза','упряжка оленей','сани']),
- txt('📅 + 🔥 + 🍷 + ⏰','Загадать желание',['желание','новогоднее желание','сжечь бумажку с желанием','загадать новогоднее желание','желание под бой курантов']) ]},
- {id:'truth',name:'Правда или вымысел',icon:'⚡',color:'#f9a778',rows:[
- mc('Снег состоит из кристаллов льда.','Правда',['Вымысел'],'Снежинки образуются из замёрзшей воды.'),
- mc('Белые медведи живут в Антарктиде вместе с пингвинами.','Вымысел',['Правда'],'Белые медведи живут в Арктике, а не в Антарктиде.'),
- mc('Слово «мандарин» относится и к фрукту, и к историческому названию чиновника в Китае.','Правда',['Вымысел'],'У этого слова есть оба значения.'),
- mc('В Южном полушарии декабрь приходится на календарное лето.','Правда',['Вымысел'],'Там сезоны противоположны сезонам в Северном полушарии.'),
- mc('Все снежинки имеют ровно восемь лучей.','Вымысел',['Правда'],'Кристаллическая структура льда обычно даёт шестикратную симметрию.') ]}
+/* Банк «Снежного переполоха». Не открывайте перед игрой. */
+import {CATEGORIES as BASE} from './questions-base.js';
+import {EXTRA} from './questions-extra.js';
+import {MEDIA} from './media-questions.js';
+
+const makeLevels=(c)=>c.rows.map((q,i)=>[q,...EXTRA[c.id][i]]);
+const oldFilm=BASE.find(c=>c.id==='film');
+const mediaLevels=cat=>Array.from({length:5},(_,i)=>MEDIA.filter(x=>x.cat===cat&&x.level===i).map(x=>x.question));
+const domestic=mediaLevels('film_ru'),international=mediaLevels('film_world'),objects=mediaLevels('object');
+// Ранее выбранные кадры включены в новые группы, без повторного использования в других ячейках.
+domestic[0].unshift({...oldFilm.rows[2],crop:1},{...oldFilm.rows[3],crop:1});
+domestic[1].unshift({...oldFilm.rows[4],crop:1.04});
+international[0].unshift({...oldFilm.rows[0],crop:1},{...oldFilm.rows[1],crop:1});
+
+const meta=id=>BASE.find(c=>c.id===id);
+const standard=id=>{const {rows,...c}=meta(id);return {...c,levels:makeLevels(meta(id))}};
+const raw=[
+ standard('know'),standard('riddle'),standard('draw'),
+ {id:'film_ru',name:'Советское и российское кино',icon:'🎬',color:'#f5c46e',levels:domestic},
+ {id:'film_world',name:'Зарубежное кино',icon:'🎞️',color:'#ffaa8d',levels:international},
+ {id:'object',name:'Предмет по фрагменту',icon:'🔍',color:'#91d6e8',levels:objects},
+ standard('emoji'),standard('truth')
 ];
+export const BANK=raw.map(c=>({...c,levels:c.levels.map((items,l)=>items.map((q,i)=>({...q,uid:c.id+':'+l+':'+i,cell:c.id+':'+l}))) }));
+export const BANK_SIZE=BANK.reduce((n,c)=>n+c.levels.flat().length,0);
+export const BOARD_SIZE=BANK.length*5;
+const HISTORY_KEY='snow-party-seen-v6';
+function loadHistory(storage){
+ try{const x=JSON.parse(storage?.getItem(HISTORY_KEY)||'{}');return x&&typeof x==='object'&&!Array.isArray(x)?x:{}}catch{return {}}
+}
+export function createDeck({storage=null,random=Math.random}={}){
+ const history=loadHistory(storage);
+ return BANK.map(({levels,...c})=>({...c,rows:levels.map((items,l)=>{
+  const seen=Array.isArray(history[c.id+':'+l])?history[c.id+':'+l]:[];
+  const available=items.filter(q=>!seen.includes(q.uid));
+  const pool=available.length?available:items;
+  return pool[Math.max(0,Math.min(pool.length-1,Math.floor(random()*pool.length)))];
+ })}));
+}
+export function recordSeen(question,storage=null){
+ if(!question?.uid||!question?.cell||!storage)return;
+ const [cat,l]=question.cell.split(':'),choices=BANK.find(c=>c.id===cat)?.levels[Number(l)];
+ if(!choices?.some(x=>x.uid===question.uid))return;
+ const history=loadHistory(storage);
+ let items=(Array.isArray(history[question.cell])?history[question.cell]:[]).filter(id=>choices.some(q=>q.uid===id));
+ if(items.length===choices.length)items=[];
+ if(!items.includes(question.uid))items.push(question.uid);
+ history[question.cell]=items;
+ try{storage.setItem(HISTORY_KEY,JSON.stringify(history))}catch{}
+}
+// Deterministic representative deck for validation and offline engine tests.
+export const CATEGORIES=createDeck({random:()=>0});

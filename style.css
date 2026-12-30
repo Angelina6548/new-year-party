@@ -4,3 +4,20 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 [hidden]{display:none!important}.pending-status{margin:0 0 10px;color:var(--gold)}.primary:disabled{opacity:.55;box-shadow:none}.net-warning{line-height:1.4}
+
+/* v6: enlarged photo fragments, lightweight celebration and a compact 8-row board. */
+.fragment-frame{width:min(100%,760px);aspect-ratio:16/9;max-height:43vh;overflow:hidden;border:1px solid #ffffff26;border-radius:16px;background:#091c2a;box-shadow:0 10px 24px #0005}
+.fragment-frame img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(var(--zoom,1));transform-origin:50% 50%}
+.player .fragment-frame{width:100%;aspect-ratio:4/3;max-height:38vh;margin:auto;border-radius:12px}
+.reveal-image{display:block;max-height:27vh;max-width:min(100%,480px);width:auto;object-fit:contain;border-radius:12px;border:1px solid #ffffff26}
+.screen .board-row{grid-template-columns:minmax(160px,1.9fr) repeat(5,minmax(45px,1fr));gap:7px}
+.screen .tile{min-height:clamp(34px,5.1vh,62px)}
+.screen .category{padding:7px 10px;font-size:clamp(12px,1.25vw,19px)}
+.reward-reveal .result-points.positive,.reward-reveal .reveal-scores .positive{animation:reward-pop .6s cubic-bezier(.2,.8,.2,1.25) both}
+.reward-reveal h1{animation:answer-glow .8s ease-out both}
+@keyframes reward-pop{0%{transform:scale(.75);opacity:.2}65%{transform:scale(1.13)}100%{transform:scale(1);opacity:1}}
+@keyframes answer-glow{0%{opacity:.2;transform:translateY(12px)}100%{opacity:1;transform:translateY(0)}}
+.confetti-layer{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:11}
+.confetti-layer i{display:block;position:absolute;top:-18px;left:var(--x);width:9px;height:14px;border-radius:2px;animation:confetti-fall var(--duration) var(--delay) linear both}
+@keyframes confetti-fall{0%{transform:translate3d(0,-20px,0) rotate(0);opacity:1}90%{opacity:1}100%{transform:translate3d(var(--drift),110vh,0) rotate(var(--spin));opacity:0}}
+@media(prefers-reduced-motion:reduce){.confetti-layer{display:none}.reward-reveal *{animation:none!important}}

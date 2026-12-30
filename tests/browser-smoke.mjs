@@ -20,6 +20,8 @@ await b.fill('#name','Test2');await b.locator('[data-avatar="1"]').click();await
 await a.locator('#ready').waitFor();await b.locator('#ready').waitFor();
 await a.click('#ready');await b.click('#ready');
 await host.locator('.board').waitFor({timeout:8000});
+assert.equal(await host.locator('.board .tile').count(),40);assert.equal(await host.locator('.board-row').count(),8);
+assert.ok(await host.locator('#sound-toggle').isVisible());await host.locator('#sound-toggle').click();assert.equal(await host.locator('#sound-toggle').getAttribute('aria-pressed'),'false');await host.locator('#sound-toggle').click();assert.equal(await host.locator('#sound-toggle').getAttribute('aria-pressed'),'true');
 await a.locator('.mobile-board').waitFor();await b.locator('.mobile-board').waitFor();
 await host.screenshot({path:'/tmp/snow-board.png'});
 let active=await a.locator('.tile:not([disabled])').count()?a:b;
@@ -43,6 +45,19 @@ await guess.fill('#answer',secret);await guess.locator('#answer-form button').cl
 await host.locator('.reveal-card').waitFor();
 assert.equal(await host.locator('.score b').first().textContent(),'10 балл.');
 assert.equal(await host.locator('.score b').nth(1).textContent(),'10 балл.');
+assert.ok(await host.locator('.reward-reveal').isVisible());assert.ok(await guess.locator('.reward-reveal').isVisible());
+await host.locator('.board').waitFor({timeout:12000});
+await a.locator('.mobile-board').waitFor();await b.locator('.mobile-board').waitFor();
+active=await a.locator('.tile:not([disabled])').count()?a:b;
+await active.locator('[data-cat="object"][data-level="4"]').click();
+for(const page of [host,a,b]){
+ const img=page.locator('.object-crop img');await img.waitFor();await page.waitForFunction(()=>{const img=document.querySelector('.object-crop img');return img?.complete&&img.naturalWidth>0});
+ assert.ok(Number(await img.evaluate(x=>x.style.getPropertyValue('--zoom')))>1);
+}
+for(const page of [a,b]){await page.fill('#answer','неверная проверочная догадка');await page.locator('#answer-form button').click()}
+await host.locator('.reveal-image').waitFor();await host.waitForFunction(()=>{const img=document.querySelector('.reveal-image');return img?.complete&&img.naturalWidth>0});
+await host.evaluate(async()=>{const {celebrate}=await import('/effects.js?v=6');celebrate(document.querySelector('#app'))});
+assert.equal(await host.locator('.confetti-layer i').count(),70);
 assert.equal(errors.length,0,errors.join('\n'));
 await browser.close();
-console.log('PASS: two player tabs, room QR, automatic start, board, live canvas, preserved canvas, phone reload, answer and scoring.');
+console.log('PASS: two player tabs, room QR, automatic start, board, live canvas, preserved canvas, phone reload, answer and scoring, 40-cell board, sound toggle, image crop and reveal, animation and confetti.');
