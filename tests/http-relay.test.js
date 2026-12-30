@@ -42,3 +42,33 @@ test('Live public HTTPS relay: two independent clients can join and exchange mes
  assert.equal((await health.json()).version,4);
  await runTransport(fetcher,HTTPS_RELAY,25000);
 });
+test('Screen keeps the same room and queued messages through a temporary internet outage',{timeout:26000},async()=>{
+ const {db,close}=mockD1(),secret=randomHex(),endpoint='https://local.test',status=[],received=[];
+ let offline=false,stop,player,transport;
+ const direct=(url,init)=>worker.fetch(new Request(url,init),{DB:db});
+ const unreliable=(url,init)=>{if(offline)throw Error('simulated outage');return direct(url,init)};
+ try{
+  stop=await startHttpHost(secret,{fetcher:unreliable,endpoint,onStatus:x=>status.push(x),register:t=>{transport=t;t.onData(m=>{if(m.type==='join')t.send({type:'state'});else t.send({type:'ack',value:m.value})});t.onClose(()=>{})}});
+  player=await connectHttpPlayer(secret,{fetcher:direct,endpoint,onData:m=>received.push(m)});
+  player.send({type:'join',profile:{name:'A'}});
+  await waitUntil(()=>received.some(x=>x.type==='state'));
+  offline=true;
+  await waitUntil(()=>status.includes(false),12000);
+  player.send({type:'answer',value:'kept'});
+  offline=false;
+  await waitUntil(()=>status.includes(true)&&received.some(x=>x.value==='kept'),12000);
+  assert.ok(transport);
+ }finally{player?.close();await new Promise(r=>setTimeout(r,500));stop?.();close()}
+});
+test('Twelve independent clients receive their own state without duplicated commands',{timeout:30000},async()=>{
+ const {db,close}=mockD1(),secret=randomHex(),endpoint='https://local.test',players=[],got=new Map(),commands=[];
+ const fetcher=(url,init)=>worker.fetch(new Request(url,init),{DB:db});let stop;
+ try{
+  stop=await startHttpHost(secret,{fetcher,endpoint,register:t=>{t.onData(m=>{if(m.type==='join')t.send({type:'state',name:m.profile.name});else{commands.push(m.value);t.send({type:'ack',value:m.value})}});t.onClose(()=>{})}});
+  await Promise.all(Array.from({length:12},async(_,i)=>{const a=await connectHttpPlayer(secret,{fetcher,endpoint,onData:m=>{const list=got.get(i)||[];list.push(m);got.set(i,list)}});players[i]=a;a.send({type:'join',profile:{name:'Tester'+i}})}));
+  await waitUntil(()=>got.size===12,15000);
+  for(let i=0;i<12;i++){assert.equal(got.get(i)[0].name,'Tester'+i);players[i].send({type:'answer',value:String(i)})}
+  await waitUntil(()=>[...got.values()].every(list=>list.length>=2),15000);
+  assert.equal(commands.length,12);assert.equal(new Set(commands).size,12)
+ }finally{for(const p of players)p?.close();await new Promise(r=>setTimeout(r,600));stop?.();close()}
+});
